@@ -1149,6 +1149,17 @@ function saveTS(){
   window.dispatchEvent(new CustomEvent("ls-tasks-changed"));
   renderTS();
 }
+/* المحذوف بيفضل محذوف: بنسجّل رقم المهمة في «شواهد حذف» على الجهاز،
+   وبنمسح نسختها من فايرستور، والمزامنة بتتجاهلها لو رجعت تاني. */
+const TSDEL="ls_tasks_deleted_v1";
+function tsDelAll(){ try{ return JSON.parse(localStorage.getItem(TSDEL)||"null")||{tasks:{},events:{}}; }catch(e){ return {tasks:{},events:{}}; } }
+function tsDelSave(o){ try{ localStorage.setItem(TSDEL,JSON.stringify(o)); }catch(e){} }
+function tsTomb(col,id){ const o=tsDelAll(); o[col]=o[col]||{}; o[col][id]=Date.now(); tsDelSave(o); }
+function tsIsDeleted(col,id){ const o=tsDelAll(); return !!(o[col]&&o[col][id]); }
+function tsPruneTombs(){ const o=tsDelAll(); const cut=Date.now()-30*864e5; let changed=false;
+  for(const col of ["tasks","events"]){ for(const id in (o[col]||{})){ if((o[col][id]||0)<cut){ delete o[col][id]; changed=true; } } }
+  if(changed) tsDelSave(o);
+}
 function tsId(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
 function nowLocal(){
   const d=new Date();
@@ -1304,7 +1315,13 @@ $("#tasksBody").addEventListener("click",e=>{
   const act=e.target.closest("[data-act]"); const id=row.dataset.id;
   const arr=tsTab==="tasks"?TS.tasks:TS.events;
   const it=arr.find(x=>x.id===id); if(!it) return;
-  if(act && act.dataset.act==="del"){ arr.splice(arr.indexOf(it),1); saveTS(); return; }
+  if(act && act.dataset.act==="del"){
+    tsTomb(tsTab, id);
+    arr.splice(arr.indexOf(it),1);
+    saveTS();
+    if(state.uid && db){ deleteDoc(doc(db,"users",state.uid,tsTab,id)).catch(()=>{}); }
+    return;
+  }
   if(act && act.dataset.act==="toggle"){
     if(tsTab==="tasks"){ it.done=!it.done; it.updatedAt=Date.now(); saveTS(); }
     return;
@@ -2238,6 +2255,7 @@ async function pushTasks() {
   try {
     for (const [col, arr] of [["tasks", local.tasks || []], ["events", local.events || []]]) {
       for (const it of arr) {
+        if (tsIsDeleted(col, it.id)) continue;
         await setDoc(doc(db, "users", state.uid, col, it.id), it, { merge: true }).catch(() => {});
       }
     }
@@ -2245,6 +2263,7 @@ async function pushTasks() {
 }
 async function pullTasks() {
   if (!state.uid || !db) return;
+  try { tsPruneTombs(); } catch (e) {}
   const local = tsLocal() || { tasks: [], events: [] };
   const merged = {
     tasks: new Map((local.tasks || []).map(x => [x.id, x])),
@@ -2256,6 +2275,12 @@ async function pullTasks() {
       const snap = await getDocs(collection(db, "users", state.uid, col));
       snap.docs.forEach(d => {
         const row = d.data();
+        if (tsIsDeleted(col, d.id)) {
+          // اتحذفت على الجهاز: بنشيل نسختها من فايرستور ومش بنرجّعها
+          merged[col].delete(d.id);
+          deleteDoc(doc(db, "users", state.uid, col, d.id)).catch(() => {});
+          return;
+        }
         const cur = merged[col].get(d.id);
         if (!cur || (row.updatedAt || 0) > (cur.updatedAt || 0)) merged[col].set(d.id, { ...row, id: d.id });
         got = true;
