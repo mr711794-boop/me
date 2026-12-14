@@ -3,7 +3,7 @@
    - يخزّن الصفحة وبيانات القرآن والتفسير ومعاني الكلمات
    - يخزّن التلاوات اللي اتسمعت (مع دعم إعادة التشغيل من أي نقطة)
    - يخزّن الخطوط وملفات Firebase */
-const VERSION = "ls-offline-v10";
+const VERSION = "ls-offline-v11";
 const SHELL = "shell-" + VERSION;
 const MEDIA = "media-" + VERSION;
 const SHELL_FILES = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-512-maskable.png", "./apple-touch-icon.png", "./favicon-32.png", "./qdata-text.js", "./qdata-words.js", "./qdata-tafsir.js"];
@@ -116,7 +116,28 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // نفس الموقع: من الكاش الأول (يفتح من غير نت)
+  // فتح الصفحة: من الشبكة الأول، ولو مفيش نت من الكاش.
+  // كده أي نشر جديد بيبان من أول فتحة، والكاش لسه بيخلي التطبيق يفتح أوفلاين.
+  if (req.mode === "navigate") {
+    event.respondWith((async () => {
+      const c = await caches.open(SHELL);
+      try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 4000);
+        const resp = await fetch(req, { signal: ctl.signal, cache: "no-store" });
+        clearTimeout(timer);
+        if (resp && resp.ok) { c.put("./index.html", resp.clone()); return resp; }
+        throw new Error("bad response");
+      } catch (e) {
+        const shell = await c.match("./index.html") || await c.match("./");
+        if (shell) return shell;
+        return new Response("", { status: 504 });
+      }
+    })());
+    return;
+  }
+
+  // نفس الموقع: من الكاش الأول مع تحديث في الخلفية (يفتح من غير نت)
   if (url.origin === self.location.origin) {
     event.respondWith((async () => {
       const c = await caches.open(SHELL);
