@@ -3,7 +3,7 @@
    - يخزّن الصفحة وبيانات القرآن والتفسير ومعاني الكلمات
    - يخزّن التلاوات اللي اتسمعت (مع دعم إعادة التشغيل من أي نقطة)
    - يخزّن الخطوط وملفات Firebase */
-const VERSION = "ls-offline-v1";
+const VERSION = "ls-offline-v2";
 const SHELL = "shell-" + VERSION;
 const MEDIA = "media-" + VERSION;
 const SHELL_FILES = ["./", "./index.html", "./qdata-text.js", "./qdata-words.js", "./qdata-tafsir.js"];
