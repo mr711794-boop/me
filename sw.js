@@ -3,10 +3,10 @@
    - يخزّن الصفحة وبيانات القرآن والتفسير ومعاني الكلمات
    - يخزّن التلاوات اللي اتسمعت (مع دعم إعادة التشغيل من أي نقطة)
    - يخزّن الخطوط وملفات Firebase */
-const VERSION = "ls-offline-v2";
+const VERSION = "ls-offline-v3";
 const SHELL = "shell-" + VERSION;
 const MEDIA = "media-" + VERSION;
-const SHELL_FILES = ["./", "./index.html", "./qdata-text.js", "./qdata-words.js", "./qdata-tafsir.js"];
+const SHELL_FILES = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-512-maskable.png", "./apple-touch-icon.png", "./favicon-32.png", "./qdata-text.js", "./qdata-words.js", "./qdata-tafsir.js"];
 const FONT_CSS = "https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=Noto+Naskh+Arabic:wght@400;600&display=swap";
 const FIREBASE = [
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js",
