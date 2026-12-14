@@ -2432,6 +2432,266 @@ function start() {
   setMod("overview");
 }
 
+
+/*__LD_START__*/
+/* ─────────────────────────────────────────────────────────────
+   المرحلة صفر: طبقة البيانات + الترحيل + التصدير والاستعادة
+   كل جدول ليه مصدر واحد. الطبقة دي بتقرأ من المصدر وبتكتب فيه،
+   فمفيش نسختين من نفس الرقم.
+   ───────────────────────────────────────────────────────────── */
+const LD = (() => {
+  const SCHEMA = 1;
+  const APP = "life";
+  const META_KEY = "life_db_meta_v1";
+  const BACKUP_KEY = "life_db_backup_v1";
+
+  const readLS = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+  const writeLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  const rawLS = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const setRaw = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} };
+  const newId = () => (typeof uid8 === "function" ? uid8() : Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+
+  /* ── Firestore: استبدال محتوى مجموعة كاملة ── */
+  async function fsReplace(col, rows) {
+    if (!state.uid) throw new Error("مش مسجل دخول");
+    const cur = await getDocs(collection(db, "users", state.uid, col));
+    for (const d of cur.docs) await deleteDoc(doc(db, "users", state.uid, col, d.id));
+    for (const row of rows || []) {
+      const id = String(row && row.id ? row.id : newId());
+      const body = Object.assign({}, row);
+      delete body.id;
+      await setDoc(doc(db, "users", state.uid, col, id), body);
+    }
+  }
+
+  /* ── الجداول: التعريف الكامل للنموذج ── */
+  const TABLES = [
+    { name: "accounts", title: "الحسابات", shape: "array", source: "firestore:accounts",
+      read: () => state.accounts.slice(), write: rows => fsReplace("accounts", rows) },
+    { name: "categories", title: "التصنيفات", shape: "array", source: "firestore:categories",
+      read: () => state.categories.slice(), write: rows => fsReplace("categories", rows) },
+    { name: "transactions", title: "المعاملات", shape: "array", source: "firestore:transactions",
+      read: () => state.transactions.slice(), write: rows => fsReplace("transactions", rows) },
+    { name: "rules", title: "الالتزامات والاشتراكات", shape: "array", source: "firestore:rules",
+      read: () => state.rules.slice(), write: rows => fsReplace("rules", rows) },
+    { name: "tasks", title: "المهام", shape: "array", source: "localStorage:ls_tasks_v1.tasks",
+      read: () => ((readLS("ls_tasks_v1", {}) || {}).tasks || []).slice(),
+      write: rows => { const b = readLS("ls_tasks_v1", {}) || {}; b.tasks = rows || []; writeLS("ls_tasks_v1", b); } },
+    { name: "events", title: "المواعيد", shape: "array", source: "localStorage:ls_tasks_v1.events",
+      read: () => ((readLS("ls_tasks_v1", {}) || {}).events || []).slice(),
+      write: rows => { const b = readLS("ls_tasks_v1", {}) || {}; b.events = rows || []; writeLS("ls_tasks_v1", b); } },
+    { name: "adhkar", title: "الأذكار", shape: "object", source: "localStorage:mr_adhkar_v1",
+      read: () => readLS("mr_adhkar_v1", {}), write: v => writeLS("mr_adhkar_v1", v || {}) },
+    { name: "daily", title: "اليوميات", shape: "object", source: "localStorage:mr_daily_v1",
+      read: () => readLS("mr_daily_v1", {}), write: v => writeLS("mr_daily_v1", v || {}) },
+    { name: "quran", title: "القرآن", shape: "object", source: "localStorage:mr_surah,mr_reciter,mr_tafsir_on",
+      read: () => ({ surah: rawLS("mr_surah"), reciter: rawLS("mr_reciter"), tafsir: rawLS("mr_tafsir_on") }),
+      write: v => { v = v || {}; setRaw("mr_surah", v.surah); setRaw("mr_reciter", v.reciter); setRaw("mr_tafsir_on", v.tafsir); } },
+  ];
+
+  const sizeOf = v => (Array.isArray(v) ? v.length : (v && typeof v === "object" ? Object.keys(v).length : 0));
+
+  function counts() {
+    const out = {};
+    for (const t of TABLES) out[t.name] = sizeOf(t.read());
+    return out;
+  }
+
+  function snapshot() {
+    const tables = {};
+    for (const t of TABLES) tables[t.name] = t.read();
+    return {
+      app: APP,
+      schema: SCHEMA,
+      exportedAt: new Date().toISOString(),
+      currency: typeof displayCurrency === "function" ? displayCurrency() : "EGP",
+      counts: counts(),
+      tables,
+    };
+  }
+
+  /* ── الترحيل: مرة واحدة، من غير ما يغيّر حاجة ── */
+  function migrate() {
+    const meta = readLS(META_KEY, null);
+    if (meta && meta.schema === SCHEMA) return meta;
+    const m = {
+      schema: SCHEMA,
+      migratedAt: new Date().toISOString(),
+      counts: counts(),
+      tables: TABLES.map(t => ({ name: t.name, title: t.title, shape: t.shape, source: t.source })),
+    };
+    writeLS(META_KEY, m);
+    return m;
+  }
+
+  const meta = () => readLS(META_KEY, null);
+
+  /* ── CSV: الحركة المالية، للقراءة في Excel ── */
+  function csvTransactions() {
+    const head = ["date", "type", "amount", "currency", "account", "to_account", "category", "note", "auto"];
+    const q = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const lines = [head.join(",")];
+    for (const t of state.transactions.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)))) {
+      lines.push([
+        t.date, t.type, ((t.amount || 0) / 100).toFixed(2), t.currency || "EGP",
+        accById(t.accountId) ? accById(t.accountId).name : "",
+        t.toAccountId && accById(t.toAccountId) ? accById(t.toAccountId).name : "",
+        catById(t.categoryId) ? catById(t.categoryId).name : "",
+        t.note || "", t.ruleId ? "yes" : "",
+      ].map(q).join(","));
+    }
+    return "\uFEFF" + lines.join("\r\n");
+  }
+
+  function exportBundle() {
+    const snap = snapshot();
+    download(`life-${todayISO()}.json`, JSON.stringify(snap, null, 2), "application/json");
+    const m = meta() || migrate();
+    m.lastExportAt = snap.exportedAt;
+    m.lastExportCounts = snap.counts;
+    writeLS(META_KEY, m);
+    return snap;
+  }
+
+  function exportCSV() {
+    download(`life-${todayISO()}.csv`, csvTransactions(), "text/csv");
+    return true;
+  }
+
+  /* ── الاستعادة ── */
+  function validate(bundle) {
+    if (!bundle || typeof bundle !== "object") return "الملف مش مقروء";
+    if (bundle.app !== APP) return "الملف ده مش من التطبيق";
+    if (Number(bundle.schema) !== SCHEMA) return "نسخة الملف مختلفة (schema " + bundle.schema + ")";
+    if (!bundle.tables || typeof bundle.tables !== "object") return "الملف مفيهوش جداول";
+    for (const t of TABLES) {
+      if (!(t.name in bundle.tables)) return "الجدول " + t.title + " ناقص في الملف";
+      const v = bundle.tables[t.name];
+      if (t.shape === "array" && !Array.isArray(v)) return "الجدول " + t.title + " لازم يكون قائمة";
+      if (t.shape === "object" && (v === null || typeof v !== "object" || Array.isArray(v))) return "الجدول " + t.title + " لازم يكون كائن";
+    }
+    return null;
+  }
+
+  async function restore(bundle) {
+    const bad = validate(bundle);
+    if (bad) throw new Error(bad);
+    const backup = snapshot();
+    writeLS(BACKUP_KEY, backup);           // نسخة أمان على الجهاز قبل أي مسح
+    try {
+      for (const t of TABLES) await t.write(bundle.tables[t.name]);
+    } catch (e) {
+      try { for (const t of TABLES) await t.write(backup.tables[t.name]); } catch (e2) {}
+      throw new Error("الاستعادة وقفت في النص، ورجّعت اللي كان موجود. " + (e && e.message ? e.message : ""));
+    }
+    const m = meta() || migrate();
+    m.lastRestoreAt = new Date().toISOString();
+    m.lastRestoreCounts = counts();
+    writeLS(META_KEY, m);
+    return counts();
+  }
+
+  async function readFile(file) {
+    const text = await file.text();
+    let bundle;
+    try { bundle = JSON.parse(text); } catch (e) { throw new Error("الملف مش JSON صحيح"); }
+    const bad = validate(bundle);
+    if (bad) throw new Error(bad);
+    return bundle;
+  }
+
+  return { SCHEMA, TABLES, counts, snapshot, migrate, meta, exportBundle, exportCSV, restore, readFile, validate, csvTransactions };
+})();
+
+window.LifeData = LD;
+
+/* ── شاشة صغيرة في «المزيد»: تصدير واستعادة، بنفس شكل الكروت ── */
+(function wireDataUI() {
+  const row = (act, icon, title, sub) =>
+    `<button class="row" data-act="${act}"><span class="avatar">${icon}</span>
+      <span class="grow"><span class="t">${title}</span><span class="s">${sub}</span></span></button>`;
+
+  function dataSection() {
+    const m = LD.meta() || {};
+    const c = LD.counts();
+    const total = Object.keys(c).reduce((s, k) => s + c[k], 0);
+    const parts = ["transactions", "tasks", "events", "accounts"].filter(k => c[k]).map(k => {
+      const t = LD.TABLES.find(x => x.name === k);
+      return t.title + " " + c[k];
+    });
+    const when = m.lastRestoreAt ? "آخر استعادة: " + m.lastRestoreAt.slice(0, 10)
+      : (m.lastExportAt ? "آخر تصدير: " + m.lastExportAt.slice(0, 10) : "لسه مفيش تصدير");
+    return `<div class="sec">
+      <div class="sec-h"><h2>البيانات</h2></div>
+      <div class="card rows">
+        ${row("ld-export", "⇩", "تصدير كامل", "ملف JSON فيه كل الأقسام")}
+        ${row("ld-csv", "⇩", "جدول الحركة", "CSV يفتح في Excel")}
+        ${row("ld-restore", "⇧", "استعادة من ملف", "ترجّع كل حاجة من نسخة صدّرتها")}
+        <div class="row"><span class="avatar">#</span><span class="grow">
+          <span class="t">${total} سجل</span><span class="s">${parts.join(" · ") || "مفيش بيانات لسه"}</span></span></div>
+        <div class="row"><span class="avatar">✓</span><span class="grow">
+          <span class="t">${when}</span><span class="s">النسخة الاحتياطية على جهازك، مفتوحة بأي برنامج</span></span></div>
+      </div>
+      <input type="file" id="ldFile" accept=".json,application/json" hidden>
+    </div>`;
+  }
+
+  // الترحيل بيسجّل نفسه مرة واحدة أول ما التطبيق يفتح
+  setTimeout(() => { try { LD.migrate(); } catch (e) {} }, 2500);
+
+  const orig = VIEWS.more;
+  VIEWS.more = function () { return orig.apply(this, arguments) + dataSection(); };
+
+  document.addEventListener("click", async ev => {
+    const el = ev.target.closest("[data-act]");
+    if (!el) return;
+    const act = el.dataset.act || "";
+    if (act === "ld-export") { LD.exportBundle(); toast("اتنزل ملف كامل"); }
+    else if (act === "ld-csv") { LD.exportCSV(); toast("اتنزل الجدول"); }
+    else if (act === "ld-restore") { const f = document.getElementById("ldFile"); if (f) { f.value = ""; f.click(); } }
+  });
+
+  document.addEventListener("change", async ev => {
+    if (!ev.target || ev.target.id !== "ldFile") return;
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    try {
+      const bundle = await LD.readFile(file);
+      const before = LD.counts();
+      const rows = Object.keys(bundle.counts || {}).map(k => {
+        const t = LD.TABLES.find(x => x.name === k);
+        return `<div class="row"><span class="grow"><span class="t">${t ? t.title : k}</span>
+          <span class="s">في الملف ${bundle.counts[k]} · عندك دلوقتي ${before[k] || 0}</span></span></div>`;
+      }).join("");
+      openSheet(`<h3 style="margin:0 0 4px">استعادة من ملف</h3>
+        <p style="color:var(--muted);font-size:13px;line-height:1.8;margin:0 0 12px">
+          الملف ده اتصدّر في ${String(bundle.exportedAt || "").slice(0, 10)}. الاستعادة بتستبدل اللي على جهازك بمحتوى الملف،
+          وبنسخة أمان بتتحفظ على الجهاز قبل ما نلمس أي حاجة.</p>
+        <div class="card rows">${rows}</div>
+        <button class="btn" id="ldDo" style="margin-top:14px;width:100%">استعادة واستبدال</button>
+        <button class="btn ghost" id="ldCancel" style="margin-top:8px;width:100%">إلغاء</button>`);
+      document.getElementById("ldCancel").onclick = () => closeSheet();
+      document.getElementById("ldDo").onclick = async () => {
+        const btn = document.getElementById("ldDo");
+        btn.disabled = true; btn.textContent = "بيستعيد…";
+        try {
+          const after = await LD.restore(bundle);
+          closeSheet();
+          toast("رجعت البيانات: " + Object.keys(after).reduce((s, k) => s + after[k], 0) + " سجل");
+          setTimeout(() => location.reload(), 900);
+        } catch (e) {
+          btn.disabled = false; btn.textContent = "استعادة واستبدال";
+          toast(e.message || "الاستعادة فشلت");
+        }
+      };
+    } catch (e) {
+      toast(e.message || "الملف مش صالح");
+    }
+  });
+})();
+
+/*__LD_END__*/
+
 start();
 
 
