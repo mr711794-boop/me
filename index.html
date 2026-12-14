@@ -3008,7 +3008,23 @@ start();
 <script>
 if("serviceWorker" in navigator){
   addEventListener("load",function(){
-    navigator.serviceWorker.register("sw.js",{scope:"./"}).catch(function(){});
+    var hadController = !!navigator.serviceWorker.controller;
+    var reloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange",function(){
+      // نسخة جديدة أخدت التحكم: بنعمل ريفريش مرة واحدة عشان يشوف الجديد
+      if(!hadController || reloading) return;
+      reloading = true;
+      try{
+        if(sessionStorage.getItem("ls_sw_reloaded")==="1") return;
+        sessionStorage.setItem("ls_sw_reloaded","1");
+      }catch(e){}
+      location.reload();
+    });
+    try{ sessionStorage.removeItem("ls_sw_reloaded"); }catch(e){}
+    navigator.serviceWorker.register("sw.js",{scope:"./"}).then(function(reg){
+      try{ reg.update(); }catch(e){}
+      setInterval(function(){ try{ reg.update(); }catch(e){} }, 30*60*1000);
+    }).catch(function(){});
   });
 }
 </script>
