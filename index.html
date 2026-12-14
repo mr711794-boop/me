@@ -1907,7 +1907,8 @@ function render() {
   const e = $("#emailTxt"); if (e) e.textContent = email;
   $$("#moneySeg button").forEach(b => b.classList.toggle("on", b.dataset.v === state.view));
   $("#month").hidden = !(state.view === "overview" || state.view === "tx");
-  $("#fab").hidden = !((mod === "overview" || mod === "money") && (state.view === "tx" || state.view === "overview"));
+  // زر + العائم مش بيظهر على «نظرة» عشان مايغطيش الكروت
+  $("#fab").hidden = !(mod === "money" && (state.view === "tx" || state.view === "overview"));
   $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.mod === mod));
   document.querySelector("meta[name=theme-color]").setAttribute("content", "#A01612");
 }
@@ -2217,7 +2218,8 @@ function setMod(m) {
     render();
   }
   $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.mod === m));
-  $("#fab").hidden = !((m === "overview" || m === "money") && (state.view === "tx" || state.view === "overview"));
+  // زر + العائم مش بيظهر على «نظرة» عشان مايغطيش الكروت
+  $("#fab").hidden = !(m === "money" && (state.view === "tx" || state.view === "overview"));
   window.scrollTo({ top: 0 });
 }
 window.__ls = { setMod };
