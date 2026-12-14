@@ -2684,6 +2684,127 @@ window.LifeData = LD;
 
 /*__LD_END__*/
 
+
+/*__WX_START__*/
+/* ───────────── الجو: كفر الزيات ─────────────
+   Open-Meteo: من غير مفتاح ومن غير حساب، وبيشتغل من المتصفح مباشرة.
+   الكارت بيرسم من آخر قراءة محفوظة على الجهاز فورًا، والتحديث بيجي بعده
+   في الخلفية، فمش بيبطّأ شاشة نظرة. */
+const WX = (() => {
+  const KEY = "ls_weather_v1";
+  const CITY = "كفر الزيات";
+  const LAT = 30.8241, LON = 30.8184;
+  const URL = "https://api.open-meteo.com/v1/forecast?latitude=" + LAT + "&longitude=" + LON +
+    "&current=temperature_2m,weather_code&timezone=Africa%2FCairo";
+  const STALE_MS = 3 * 60 * 60 * 1000;
+
+  const read = () => { try { const v = localStorage.getItem(KEY); return v ? JSON.parse(v) : null; } catch (e) { return null; } };
+  const write = v => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {} };
+  const ar = s => String(s).replace(/[0-9]/g, d => "٠١٢٣٤٥٦٧٨٩"[+d]);
+
+  const LABELS = {
+    0: "صافي", 1: "صافي غالبًا", 2: "غيوم متفرقة", 3: "غايم",
+    45: "شبورة", 48: "شبورة متجمدة",
+    51: "رذاذ خفيف", 53: "رذاذ", 55: "رذاذ غزير",
+    56: "رذاذ متجمد", 57: "رذاذ متجمد غزير",
+    61: "مطر خفيف", 63: "مطر", 65: "مطر غزير",
+    66: "مطر متجمد", 67: "مطر متجمد غزير",
+    71: "تلج خفيف", 73: "تلج", 75: "تلج غزير", 77: "حبيبات تلج",
+    80: "زخات مطر خفيفة", 81: "زخات مطر", 82: "زخات مطر غزيرة",
+    85: "زخات تلج", 86: "زخات تلج غزيرة",
+    95: "عاصفة رعدية", 96: "عاصفة مع حبيبات", 99: "عاصفة قوية مع حبيبات",
+  };
+  const ICON = {
+    0: "☀", 1: "🌤", 2: "⛅", 3: "☁", 45: "🌫", 48: "🌫",
+    51: "🌦", 53: "🌦", 55: "🌧", 56: "🌧", 57: "🌧",
+    61: "🌦", 63: "🌧", 65: "🌧", 66: "🌧", 67: "🌧",
+    71: "🌨", 73: "🌨", 75: "❄", 77: "❄",
+    80: "🌦", 81: "🌧", 82: "🌧", 85: "🌨", 86: "🌨",
+    95: "⛈", 96: "⛈", 99: "⛈",
+  };
+  const label = c => LABELS[c] || "الجو";
+  const icon = c => ICON[c] || "🌡";
+
+  const clockOf = iso => {
+    const m = /T(\d{2}):(\d{2})/.exec(iso || "");
+    if (!m) return "";
+    let h = +m[1];
+    const suffix = h < 12 ? "ص" : "م";
+    h = h % 12; if (h === 0) h = 12;
+    return ar(h + ":" + m[2]) + " " + suffix;
+  };
+
+  function card() {
+    const w = read();
+    if (!w || typeof w.temp !== "number") {
+      return `<div class="sec" data-wx="empty">
+        <div class="card rows">
+          <button class="row" data-act="wx-refresh"><span class="avatar">🌡</span>
+            <span class="grow"><span class="t">الجو مش متاح دلوقتي</span>
+            <span class="s">دوس لتجربة التحديث · ${CITY}</span></span></button>
+        </div></div>`;
+    }
+    const age = Date.now() - (w.at || 0);
+    const stale = age > STALE_MS;
+    const when = clockOf(w.time);
+    const sub = CITY + (when ? " · آخر تحديث " + when : "") + (stale ? " · بيانات قديمة" : "");
+    return `<div class="sec" data-wx="on">
+      <div class="card rows">
+        <button class="row" data-act="wx-refresh"><span class="avatar">${icon(w.code)}</span>
+          <span class="grow"><span class="t"><bdi dir="ltr">${ar(Math.round(w.temp))}°</bdi> · ${label(w.code)}</span>
+          <span class="s">${sub}</span></span></button>
+      </div></div>`;
+  }
+
+  async function refresh(force) {
+    const w = read();
+    if (!force && w && Date.now() - (w.at || 0) < 10 * 60 * 1000) return w; // أقل من ١٠ دقايق: مش محتاج نت
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 6000);
+      const r = await fetch(URL, { signal: ctl.signal, cache: "no-store" });
+      clearTimeout(t);
+      if (!r.ok) return w;
+      const j = await r.json();
+      const cur = j && j.current;
+      if (!cur || typeof cur.temperature_2m !== "number") return w;
+      const next = { temp: cur.temperature_2m, code: cur.weather_code, time: cur.time, at: Date.now() };
+      write(next);
+      return next;
+    } catch (e) {
+      return w; // من غير نت: نسيب آخر قراءة زي ما هي
+    }
+  }
+
+  return { card, refresh, read, CITY };
+})();
+
+/* الكارت فوق شاشة «نظرة»، وبيرسم فورًا من آخر قراءة محفوظة */
+(function wireWeather() {
+  const orig = VIEWS.overview;
+  VIEWS.overview = function () {
+    const html = orig.apply(this, arguments);
+    try { return WX.card() + html; } catch (e) { return html; }
+  };
+
+  document.addEventListener("click", async ev => {
+    const el = ev.target.closest("[data-act]");
+    if (!el || el.dataset.act !== "wx-refresh") return;
+    toast("بيحدّث الجو…");
+    await WX.refresh(true);
+    if (typeof render === "function") render();
+  });
+
+  // تحديث في الخلفية بعد ما الشاشة تظهر، من غير ما يستنى حد
+  setTimeout(async () => {
+    const before = JSON.stringify(WX.read());
+    const after = await WX.refresh(false);
+    if (JSON.stringify(after) !== before && typeof render === "function" && state && state.view === "overview") render();
+  }, 1200);
+})();
+
+/*__WX_END__*/
+
 start();
 
 
