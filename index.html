@@ -2805,6 +2805,140 @@ const WX = (() => {
 
 /*__WX_END__*/
 
+
+
+/*__MT_START__*/
+/* ───────────── أهم الماتشات ─────────────
+   الوسيط بتاعنا على Cloudflare Worker بيجيب الماتشات من المصدر على السيرفر
+   (عشان المتصفح ممنوع من CORS)، وبيخزّن النتيجة 3 ساعات.
+   الكارت بيرسم فورًا من آخر نسخة محفوظة على الجهاز، والتحديث بيجي بعده
+   في الخلفية، فمش بيبطّأ شاشة نظرة. ولو البيانات بقت قديمة بيقول كده. */
+const MT = (() => {
+  const KEY = "ls_matches_v1";
+  const URL = "https://matches.mr711794.workers.dev/";
+  const STALE_MS = 6 * 60 * 60 * 1000;
+
+  const read = () => { try { const v = localStorage.getItem(KEY); return v ? JSON.parse(v) : null; } catch (e) { return null; } };
+  const write = v => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {} };
+  const ar = s => String(s).replace(/[0-9]/g, d => "٠١٢٣٤٥٦٧٨٩"[+d]);
+
+  const ICON = { eng: "⚽", esp: "⚽", egy: "⚽", ucl: "🏆" };
+
+  // التاريخ جاي من الوسيط بصيغة ISO، بنعرضه بالساعة بتوقيت مصر
+  const when = iso => {
+    const d = new Date(iso);
+    if (isNaN(d)) return "";
+    const now = new Date();
+    const dayOf = x => Math.floor((x.getTime() + 2 * 3600e3) / 86400e3);
+    const diff = dayOf(d) - dayOf(now);
+    let h = d.getHours();
+    const suffix = h < 12 ? "ص" : "م";
+    h = h % 12; if (h === 0) h = 12;
+    const clock = ar(h + ":" + String(d.getMinutes()).padStart(2, "0")) + " " + suffix;
+    if (diff === 0) return "النهاردة " + clock;
+    if (diff === 1) return "بكرة " + clock;
+    if (diff === -1) return "امبارح " + clock;
+    return ar(d.getDate() + "/" + (d.getMonth() + 1)) + " · " + clock;
+  };
+
+  // النتيجة بأرقام إنجليزي (الصفر العربي بيتقري كنقطة)، ولو النتيجة مش كاملة منعرضش نتيجة خالص
+  const num = v => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    return isFinite(n) ? String(n) : null;
+  };
+  const score = m => {
+    const a = num(m.hs), b = num(m.as);
+    return a !== null && b !== null ? a + " - " + b : "";
+  };
+
+  function line(m) {
+    const s = score(m);
+    return s
+      ? `<span class="s"><bdi dir="ltr">${m.home} ${s} ${m.away}</bdi></span>`
+      : `<span class="s"><bdi dir="ltr">${m.home} × ${m.away}</bdi> · ${when(m.kickoff)}</span>`;
+  }
+
+  function compBlock(c) {
+    const last = (c.results || [])[0];
+    const next = (c.fixtures || [])[0];
+    const body = [];
+    if (last) body.push(line(last));
+    if (next) body.push(line(next));
+    const empty = `<span class="s">مفيش ماتشات قريبة</span>`;
+    return `<div class="row">
+      <span class="avatar">${ICON[c.key] || "⚽"}</span>
+      <span class="grow"><span class="t">${c.name}</span>${body.length ? body.join("") : empty}</span></div>`;
+  }
+
+  function card() {
+    const d = read();
+    const shell = inner => `<div class="sec" data-mt="on"><div class="card rows">
+      <button class="row" data-act="mt-refresh"><span class="avatar">⚽</span>
+        <span class="grow"><span class="t">أهم الماتشات</span><span class="s">${inner}</span></span></button>
+      ${(d && d.comps || []).map(compBlock).join("")}
+    </div></div>`;
+
+    if (!d || !d.comps || !d.comps.length) {
+      return `<div class="sec" data-mt="empty"><div class="card rows">
+        <button class="row" data-act="mt-refresh"><span class="avatar">⚽</span>
+          <span class="grow"><span class="t">الماتشات مش متاحة دلوقتي</span>
+          <span class="s">دوس لتجربة التحديث</span></span></button></div></div>`;
+    }
+
+    const age = Date.now() - (d.at || 0);
+    const stale = age > STALE_MS;
+    const sub = "آخر تحديث " + when(new Date(d.at || Date.now()).toISOString()) + (stale ? " · بيانات قديمة" : "");
+    return shell(sub);
+  }
+
+  async function refresh(force) {
+    const d = read();
+    if (!force && d && Date.now() - (d.at || 0) < 30 * 60 * 1000) return d; // أقل من نص ساعة: مش محتاج نت
+    try {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 9000);
+      const r = await fetch(URL, { signal: ctl.signal, cache: "no-store" });
+      clearTimeout(t);
+      if (!r.ok) return d;
+      const j = await r.json();
+      if (!j || !j.comps || !j.comps.length) return d; // الوسيط رجّع فاضي: نسيب اللي عندنا
+      const next = { at: Date.now(), updated: j.updated, comps: j.comps };
+      write(next);
+      return next;
+    } catch (e) {
+      return d; // من غير نت: نسيب آخر نسخة زي ما هي
+    }
+  }
+
+  return { card, refresh, read };
+})();
+
+/* الكارت فوق شاشة «نظرة»، وبيرسم فورًا من آخر نسخة محفوظة */
+(function wireMatches() {
+  const orig = VIEWS.overview;
+  VIEWS.overview = function () {
+    const html = orig.apply(this, arguments);
+    try { return MT.card() + html; } catch (e) { return html; }
+  };
+
+  document.addEventListener("click", async ev => {
+    const el = ev.target.closest("[data-act]");
+    if (!el || el.dataset.act !== "mt-refresh") return;
+    toast("بيجيب الماتشات…");
+    await MT.refresh(true);
+    if (typeof render === "function") render();
+  });
+
+  setTimeout(async () => {
+    const before = JSON.stringify(MT.read());
+    const after = await MT.refresh(false);
+    if (JSON.stringify(after) !== before && typeof render === "function" && state && state.view === "overview") render();
+  }, 2000);
+})();
+
+/*__MT_END__*/
+
 start();
 
 
