@@ -2810,6 +2810,7 @@ const WX = (() => {
 
 
 
+
 /*__MT_START__*/
 /* ───────────── أهم الماتشات ─────────────
    الوسيط بتاعنا على Cloudflare Worker بيجيب الماتشات من المصدر على السيرفر
@@ -2907,7 +2908,7 @@ const MT = (() => {
     const stale = age > STALE_MS;
     const sub = "آخر تحديث " + when(new Date(d.at || Date.now()).toISOString()) + (stale ? " · بيانات قديمة" : "");
 
-    return `<div class="sec" data-mt="on"><div class="card rows">
+    return `<div class="sec" data-mt="on"><div class="card rows" style="overflow-anchor:none">
       <button class="row" data-act="mt-refresh"><span class="avatar">⚽</span>
         <span class="grow"><span class="t">أهم الماتشات</span><span class="s">${sub}</span></span></button>
       ${rows}
@@ -2965,6 +2966,8 @@ const MT = (() => {
     requestAnimationFrame(restore);
     setTimeout(restore, 0);
     setTimeout(restore, 60);
+    setTimeout(restore, 140);
+    setTimeout(restore, 260);
     holdY = null;
   };
 
