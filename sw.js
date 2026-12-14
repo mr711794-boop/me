@@ -3,7 +3,7 @@
    - يخزّن الصفحة وبيانات القرآن والتفسير ومعاني الكلمات
    - يخزّن التلاوات اللي اتسمعت (مع دعم إعادة التشغيل من أي نقطة)
    - يخزّن الخطوط وملفات Firebase */
-const VERSION = "ls-offline-v4";
+const VERSION = "ls-offline-v5";
 const SHELL = "shell-" + VERSION;
 const MEDIA = "media-" + VERSION;
 const SHELL_FILES = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-512-maskable.png", "./apple-touch-icon.png", "./favicon-32.png", "./qdata-text.js", "./qdata-words.js", "./qdata-tafsir.js"];
@@ -137,6 +137,12 @@ self.addEventListener("fetch", (event) => {
         return new Response("", { status: 504 });
       }
     })());
+    return;
+  }
+
+  // الماتشات: من الشبكة على طول (الوسيط بتاعنا)، عشان مايتخزنش ويبان قديم
+  if (url.hostname.endsWith("workers.dev")) {
+    event.respondWith(fetch(req).catch(() => new Response("", { status: 504 })));
     return;
   }
 
