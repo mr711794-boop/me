@@ -2425,6 +2425,7 @@ function start() {
 }
 
 
+
 /*__LD_START__*/
 /* ─────────────────────────────────────────────────────────────
    المرحلة صفر: طبقة البيانات + الترحيل + التصدير والاستعادة
@@ -2607,10 +2608,9 @@ window.LifeData = LD;
     const m = LD.meta() || {};
     const c = LD.counts();
     const total = Object.keys(c).reduce((s, k) => s + c[k], 0);
-    const parts = ["transactions", "tasks", "events", "accounts"].filter(k => c[k]).map(k => {
-      const t = LD.TABLES.find(x => x.name === k);
-      return t.title + " " + c[k];
-    });
+    const parts = LD.TABLES.map(t => ({ title: t.title, n: c[t.name] || 0 }))
+      .filter(x => x.n).sort((a, b) => b.n - a.n).slice(0, 4)
+      .map(x => x.title + " " + x.n);
     const when = m.lastRestoreAt ? "آخر استعادة: " + m.lastRestoreAt.slice(0, 10)
       : (m.lastExportAt ? "آخر تصدير: " + m.lastExportAt.slice(0, 10) : "لسه مفيش تصدير");
     return `<div class="sec">
