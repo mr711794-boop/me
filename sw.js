@@ -3,7 +3,7 @@
    - يخزّن الصفحة وبيانات القرآن والتفسير ومعاني الكلمات
    - يخزّن التلاوات اللي اتسمعت (مع دعم إعادة التشغيل من أي نقطة)
    - يخزّن الخطوط وملفات Firebase */
-const VERSION = "ls-offline-v12";
+const VERSION = "ls-offline-v13";
 const SHELL = "shell-" + VERSION;
 const MEDIA = "media-" + VERSION;
 const SHELL_FILES = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-512-maskable.png", "./apple-touch-icon.png", "./favicon-32.png", "./qdata-text.js", "./qdata-words.js", "./qdata-tafsir.js"];
@@ -40,6 +40,11 @@ self.addEventListener("activate", (event) => {
     const keys = await caches.keys();
     await Promise.all(keys.filter(k => k !== SHELL && k !== MEDIA).map(k => caches.delete(k)));
     await self.clients.claim();
+    // أي نسخة قديمة فاتحة دلوقتي بتتعملها ريفريش مرة واحدة، فالجديد بيبان فورًا
+    try {
+      const cs = await self.clients.matchAll({ type: "window" });
+      for (const c of cs) { try { await c.navigate(c.url); } catch (e) {} }
+    } catch (e) {}
   })());
 });
 
