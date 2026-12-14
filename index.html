@@ -2809,6 +2809,7 @@ const WX = (() => {
 
 
 
+
 /*__MT_START__*/
 /* ───────────── أهم الماتشات ─────────────
    الوسيط بتاعنا على Cloudflare Worker بيجيب الماتشات من المصدر على السيرفر
@@ -2947,10 +2948,12 @@ const MT = (() => {
   // وبعدين بنرجّعه كذا مرة بعد الرسم، عشان الشاشة ماتنطش خالص لما الدوري يتفتح
   let holdY = null;
   document.addEventListener("pointerdown", ev => {
-    if (ev.target.closest("[data-act]")) {
-      const sc = document.scrollingElement || document.documentElement;
-      holdY = sc ? sc.scrollTop : 0;
-    }
+    const el = ev.target.closest("[data-act]");
+    if (!el) return;
+    const sc = document.scrollingElement || document.documentElement;
+    holdY = sc ? sc.scrollTop : 0;
+    // الصف اللي بيتفتح مابناخدش تركيز، عشان المتصفح مايزوّمش عليه والشاشة تفضل مكانها
+    if (el.dataset.act === "mt-toggle") ev.preventDefault();
   }, true);
 
   const redraw = () => {
