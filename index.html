@@ -2807,12 +2807,14 @@ const WX = (() => {
 
 
 
+
 /*__MT_START__*/
 /* ───────────── أهم الماتشات ─────────────
    الوسيط بتاعنا على Cloudflare Worker بيجيب الماتشات من المصدر على السيرفر
    (عشان المتصفح ممنوع من CORS)، وبيخزّن النتيجة 3 ساعات.
    الكارت بيرسم فورًا من آخر نسخة محفوظة على الجهاز، والتحديث بيجي بعده
-   في الخلفية، فمش بيبطّأ شاشة نظرة. ولو البيانات بقت قديمة بيقول كده. */
+   في الخلفية، فمش بيبطّأ شاشة نظرة. ولو البيانات بقت قديمة بيقول كده.
+   كل دوري صف بيتفتح لما تدوس عليه: بيوري كل النتائج والجاي، وبيتقفل تاني. */
 const MT = (() => {
   const KEY = "ls_matches_v1";
   const URL = "https://matches.mr711794.workers.dev/";
@@ -2823,6 +2825,9 @@ const MT = (() => {
   const ar = s => String(s).replace(/[0-9]/g, d => "٠١٢٣٤٥٦٧٨٩"[+d]);
 
   const ICON = { eng: "⚽", esp: "⚽", egy: "⚽", ucl: "🏆" };
+
+  // الدوريات المفتوحة: بتفضل مفتوحة لما الشاشة تعيد الرسم
+  const open = {};
 
   // التاريخ جاي من الوسيط بصيغة ISO، بنعرضه بالساعة بتوقيت مصر
   const when = iso => {
@@ -2852,6 +2857,8 @@ const MT = (() => {
     return a !== null && b !== null ? a + " - " + b : "";
   };
 
+  // كل سطر ماتش جوّه <bdi dir="ltr"> عشان الأسماء اللاتيني والنتيجة تفضل بترتيبها
+  // وسط النص العربي
   function line(m) {
     const s = score(m);
     return s
@@ -2860,24 +2867,32 @@ const MT = (() => {
   }
 
   function compBlock(c) {
-    const last = (c.results || [])[0];
-    const next = (c.fixtures || [])[0];
+    const results = c.results || [];
+    const fixtures = c.fixtures || [];
+    const isOpen = !!open[c.key];
     const body = [];
-    if (last) body.push(line(last));
-    if (next) body.push(line(next));
+
+    if (isOpen) {
+      // مفتوح: كل النتائج اللي معانا وبعدها كل الجاي
+      results.forEach(m => body.push(line(m)));
+      fixtures.forEach(m => body.push(line(m)));
+    } else {
+      // مقفول: آخر نتيجة والماتش الجاي بس، عشان الشاشة تفضل هادية
+      if (results[0]) body.push(line(results[0]));
+      if (fixtures[0]) body.push(line(fixtures[0]));
+    }
+
     const empty = `<span class="s">مفيش ماتشات قريبة</span>`;
-    return `<div class="row">
+    const chevron = `<span style="opacity:.55">${isOpen ? "▴" : "▾"}</span>`;
+
+    return `<button class="row" data-act="mt-toggle" data-key="${c.key}">
       <span class="avatar">${ICON[c.key] || "⚽"}</span>
-      <span class="grow"><span class="t">${c.name}</span>${body.length ? body.join("") : empty}</span></div>`;
+      <span class="grow"><span class="t">${c.name} ${chevron}</span>${body.length ? body.join("") : empty}</span></button>`;
   }
 
   function card() {
     const d = read();
-    const shell = inner => `<div class="sec" data-mt="on"><div class="card rows">
-      <button class="row" data-act="mt-refresh"><span class="avatar">⚽</span>
-        <span class="grow"><span class="t">أهم الماتشات</span><span class="s">${inner}</span></span></button>
-      ${(d && d.comps || []).map(compBlock).join("")}
-    </div></div>`;
+    const rows = (d && d.comps || []).map(compBlock).join("");
 
     if (!d || !d.comps || !d.comps.length) {
       return `<div class="sec" data-mt="empty"><div class="card rows">
@@ -2889,7 +2904,12 @@ const MT = (() => {
     const age = Date.now() - (d.at || 0);
     const stale = age > STALE_MS;
     const sub = "آخر تحديث " + when(new Date(d.at || Date.now()).toISOString()) + (stale ? " · بيانات قديمة" : "");
-    return shell(sub);
+
+    return `<div class="sec" data-mt="on"><div class="card rows">
+      <button class="row" data-act="mt-refresh"><span class="avatar">⚽</span>
+        <span class="grow"><span class="t">أهم الماتشات</span><span class="s">${sub}</span></span></button>
+      ${rows}
+    </div></div>`;
   }
 
   async function refresh(force) {
@@ -2911,7 +2931,7 @@ const MT = (() => {
     }
   }
 
-  return { card, refresh, read };
+  return { card, refresh, read, open };
 })();
 
 /* الكارت فوق شاشة «نظرة»، وبيرسم فورًا من آخر نسخة محفوظة */
@@ -2922,18 +2942,38 @@ const MT = (() => {
     try { return MT.card() + html; } catch (e) { return html; }
   };
 
+  // بيعيد الرسم وبيرجّع مكان التمرير زي ما كان، عشان الشاشة ماتنطش
+  const redraw = () => {
+    const sc = document.scrollingElement || document.documentElement;
+    const y = sc ? sc.scrollTop : 0;
+    if (typeof render === "function") render();
+    if (sc) sc.scrollTop = y;
+    if (sc) requestAnimationFrame(() => { sc.scrollTop = y; });
+  };
+
   document.addEventListener("click", async ev => {
     const el = ev.target.closest("[data-act]");
-    if (!el || el.dataset.act !== "mt-refresh") return;
-    toast("بيجيب الماتشات…");
-    await MT.refresh(true);
-    if (typeof render === "function") render();
+    if (!el) return;
+
+    if (el.dataset.act === "mt-toggle") {
+      const k = el.dataset.key;
+      if (!k) return;
+      MT.open[k] = !MT.open[k];
+      redraw();
+      return;
+    }
+
+    if (el.dataset.act === "mt-refresh") {
+      toast("بيجيب الماتشات…");
+      await MT.refresh(true);
+      redraw();
+    }
   });
 
   setTimeout(async () => {
     const before = JSON.stringify(MT.read());
     const after = await MT.refresh(false);
-    if (JSON.stringify(after) !== before && typeof render === "function" && state && state.view === "overview") render();
+    if (JSON.stringify(after) !== before && typeof render === "function" && state && state.view === "overview") redraw();
   }, 2000);
 })();
 
